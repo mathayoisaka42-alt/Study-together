@@ -1,0 +1,321 @@
+{
+  "entities": {
+    "AuthorizedAdmin": {
+      "title": "AuthorizedAdmin",
+      "description": "Email-keyed allowlist of Google accounts authorized to own a UNI-LINK Admin space.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "description": "Lowercase verified Google email" },
+        "displayName": { "type": "string", "description": "Admin display name" },
+        "grantedByUid": { "type": "string", "description": "Root admin UID who granted access" },
+        "active": { "type": "boolean", "description": "Whether admin authorization is active" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on create" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
+      },
+      "required": ["email", "displayName", "grantedByUid", "active", "createdAt", "updatedAt"]
+    },
+    "AdminProfile": {
+      "title": "AdminProfile",
+      "description": "Profile of an authorized Admin account linked to their unique UNI-LINK space.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "spaceId": { "type": "string" },
+        "spaceUsername": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "spaceId", "spaceUsername", "createdAt", "updatedAt"]
+    },
+    "SpaceUsernameLookup": {
+      "title": "SpaceUsernameLookup",
+      "description": "Unique Admin username directory mapping username to spaceId.",
+      "type": "object",
+      "properties": {
+        "username": { "type": "string" },
+        "spaceId": { "type": "string" },
+        "spaceName": { "type": "string" },
+        "adminUid": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["username", "spaceId", "spaceName", "adminUid", "active", "createdAt", "updatedAt"]
+    },
+    "UniLinkSpace": {
+      "title": "UniLinkSpace",
+      "description": "A UNI-LINK space owned by exactly one Admin.",
+      "type": "object",
+      "properties": {
+        "adminUid": { "type": "string" },
+        "username": { "type": "string" },
+        "spaceName": { "type": "string" },
+        "description": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["adminUid", "username", "spaceName", "description", "active", "createdAt", "updatedAt"]
+    },
+    "SpaceMember": {
+      "title": "SpaceMember",
+      "description": "Member provisioned in a UNI-LINK space with hashed credentials and status.",
+      "type": "object",
+      "properties": {
+        "spaceId": { "type": "string" },
+        "regNumber": { "type": "string" },
+        "fullName": { "type": "string" },
+        "username": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "ACTIVE", "SUSPENDED"] },
+        "passwordSalt": { "type": "string" },
+        "passwordHash": { "type": "string" },
+        "boundUid": { "type": "string" },
+        "lastLoginAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["spaceId", "regNumber", "fullName", "username", "status", "passwordSalt", "passwordHash", "boundUid", "createdAt", "updatedAt"]
+    },
+    "ActiveMemberSession": {
+      "title": "ActiveMemberSession",
+      "description": "Active member session binding an authenticated Google UID to a verified member record in a space.",
+      "type": "object",
+      "properties": {
+        "spaceId": { "type": "string" },
+        "regKey": { "type": "string" },
+        "memberName": { "type": "string" },
+        "status": { "type": "string", "enum": ["ACTIVE", "SUSPENDED"] },
+        "authUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["spaceId", "regKey", "memberName", "status", "authUid", "createdAt", "updatedAt"]
+    },
+    "SharedContent": {
+      "title": "SharedContent",
+      "description": "Shared educational content item (INFO, NOTES, ASSIGNMENT, PAPERS, BOOKS) inside a UNI-LINK space.",
+      "type": "object",
+      "properties": {
+        "spaceId": { "type": "string" },
+        "sectionType": { "type": "string", "enum": ["INFO", "NOTES", "ASSIGNMENT", "PAPERS", "BOOKS"] },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "category": { "type": "string" },
+        "folderName": { "type": "string" },
+        "subject": { "type": "string" },
+        "academicYear": { "type": "string" },
+        "authorName": { "type": "string" },
+        "deadlineText": { "type": "string" },
+        "publishedDateText": { "type": "string" },
+        "published": { "type": "boolean" },
+        "approved": { "type": "boolean" },
+        "attachmentId": { "type": "string" },
+        "attachmentName": { "type": "string" },
+        "attachmentMime": { "type": "string" },
+        "attachmentSizeBytes": { "type": "integer" },
+        "createdByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["spaceId", "sectionType", "title", "description", "category", "folderName", "published", "approved", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "ContentAttachment": {
+      "title": "ContentAttachment",
+      "description": "Encoded file payload for shared content items.",
+      "type": "object",
+      "properties": {
+        "spaceId": { "type": "string" },
+        "contentId": { "type": "string" },
+        "fileName": { "type": "string" },
+        "mimeType": { "type": "string" },
+        "sizeBytes": { "type": "integer" },
+        "sha256": { "type": "string" },
+        "payloadBase64": { "type": "string" },
+        "createdByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["spaceId", "contentId", "fileName", "mimeType", "sizeBytes", "sha256", "payloadBase64", "createdByUid", "createdAt"]
+    },
+    "SpaceNotification": {
+      "title": "SpaceNotification",
+      "description": "Notification emitted when Admin publishes shared content in a space.",
+      "type": "object",
+      "properties": {
+        "spaceId": { "type": "string" },
+        "sectionType": { "type": "string", "enum": ["INFO", "NOTES", "ASSIGNMENT", "PAPERS", "BOOKS"] },
+        "contentId": { "type": "string" },
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["spaceId", "sectionType", "contentId", "title", "message", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable log of Admin actions in a UNI-LINK space.",
+      "type": "object",
+      "properties": {
+        "spaceId": { "type": "string" },
+        "actorUid": { "type": "string" },
+        "action": { "type": "string" },
+        "targetType": { "type": "string" },
+        "targetId": { "type": "string" },
+        "summary": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["spaceId", "actorUid", "action", "targetType", "targetId", "summary", "createdAt"]
+    },
+    "PrivateVaultMeta": {
+      "title": "PrivateVaultMeta",
+      "description": "Client-side AES-256-GCM encryption key verification and recovery metadata owned exclusively by a member.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "saltBase64": { "type": "string" },
+        "keyCheckCiphertext": { "type": "string" },
+        "keyCheckIv": { "type": "string" },
+        "recoverySaltBase64": { "type": "string" },
+        "recoveryWrappedKey": { "type": "string" },
+        "recoveryWrapIv": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "saltBase64", "keyCheckCiphertext", "keyCheckIv", "recoverySaltBase64", "recoveryWrappedKey", "recoveryWrapIv", "createdAt", "updatedAt"]
+    },
+    "PrivateFolder": {
+      "title": "PrivateFolder",
+      "description": "Encrypted personal folder in a member's private workspace.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "encryptedName": { "type": "string" },
+        "iv": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "encryptedName", "iv", "createdAt", "updatedAt"]
+    },
+    "PrivateNote": {
+      "title": "PrivateNote",
+      "description": "AES-256-GCM encrypted personal note in a member's private workspace.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "folderId": { "type": "string" },
+        "encryptedTitle": { "type": "string" },
+        "titleIv": { "type": "string" },
+        "encryptedBody": { "type": "string" },
+        "bodyIv": { "type": "string" },
+        "pinned": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "folderId", "encryptedTitle", "titleIv", "encryptedBody", "bodyIv", "pinned", "createdAt", "updatedAt"]
+    },
+    "PrivateFile": {
+      "title": "PrivateFile",
+      "description": "AES-256-GCM encrypted personal file metadata and ciphertext payload in a member's private workspace.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "folderId": { "type": "string" },
+        "encryptedFileName": { "type": "string" },
+        "nameIv": { "type": "string" },
+        "mimeType": { "type": "string" },
+        "sizeBytes": { "type": "integer" },
+        "encryptedPayloadBase64": { "type": "string" },
+        "payloadIv": { "type": "string" },
+        "pinned": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "folderId", "encryptedFileName", "nameIv", "mimeType", "sizeBytes", "encryptedPayloadBase64", "payloadIv", "pinned", "createdAt", "updatedAt"]
+    },
+    "MemberPreferenceRecord": {
+      "title": "MemberPreferenceRecord",
+      "description": "Private tracking record for saved items, recent views, or read notifications.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "spaceId": { "type": "string" },
+        "refId": { "type": "string" },
+        "title": { "type": "string" },
+        "sectionType": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "spaceId", "refId", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/authorized_admins/{email}": {
+      "schema": { "$ref": "#/entities/AuthorizedAdmin" },
+      "description": "Provisioned Admin Google account emails"
+    },
+    "/admin_profiles/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminProfile" },
+      "description": "Admin profile records"
+    },
+    "/space_usernames/{username}": {
+      "schema": { "$ref": "#/entities/SpaceUsernameLookup" },
+      "description": "Unique Admin space username directory"
+    },
+    "/spaces/{spaceId}": {
+      "schema": { "$ref": "#/entities/UniLinkSpace" },
+      "description": "UNI-LINK Admin-owned spaces"
+    },
+    "/spaces/{spaceId}/members/{regKey}": {
+      "schema": { "$ref": "#/entities/SpaceMember" },
+      "description": "Authorized members belonging to a UNI-LINK space"
+    },
+    "/spaces/{spaceId}/active_sessions/{authUid}": {
+      "schema": { "$ref": "#/entities/ActiveMemberSession" },
+      "description": "Verified active member session bindings"
+    },
+    "/spaces/{spaceId}/shared_content/{contentId}": {
+      "schema": { "$ref": "#/entities/SharedContent" },
+      "description": "Shared educational content items"
+    },
+    "/spaces/{spaceId}/attachments/{attachmentId}": {
+      "schema": { "$ref": "#/entities/ContentAttachment" },
+      "description": "Shared content file attachments"
+    },
+    "/spaces/{spaceId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/SpaceNotification" },
+      "description": "Space-scoped notifications for authorized members"
+    },
+    "/spaces/{spaceId}/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable Admin audit logs"
+    },
+    "/private_workspaces/{ownerUid}/vault_meta/{docId}": {
+      "schema": { "$ref": "#/entities/PrivateVaultMeta" },
+      "description": "Private encryption metadata accessible only to ownerUid"
+    },
+    "/private_workspaces/{ownerUid}/private_folders/{folderId}": {
+      "schema": { "$ref": "#/entities/PrivateFolder" },
+      "description": "Encrypted personal folders accessible only to ownerUid"
+    },
+    "/private_workspaces/{ownerUid}/private_notes/{noteId}": {
+      "schema": { "$ref": "#/entities/PrivateNote" },
+      "description": "Encrypted personal notes accessible only to ownerUid"
+    },
+    "/private_workspaces/{ownerUid}/private_files/{fileId}": {
+      "schema": { "$ref": "#/entities/PrivateFile" },
+      "description": "Encrypted personal files accessible only to ownerUid"
+    },
+    "/private_workspaces/{ownerUid}/saved_items/{itemId}": {
+      "schema": { "$ref": "#/entities/MemberPreferenceRecord" },
+      "description": "Member's private saved shared resources"
+    },
+    "/private_workspaces/{ownerUid}/recent_items/{itemId}": {
+      "schema": { "$ref": "#/entities/MemberPreferenceRecord" },
+      "description": "Member's private recently viewed resources"
+    },
+    "/private_workspaces/{ownerUid}/read_notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/MemberPreferenceRecord" },
+      "description": "Member's private read notification markers"
+    }
+  }
+}

@@ -1,0 +1,532 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Helpers
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidUsername(u) {
+      return u is string && u.size() >= 3 && u.size() <= 30 && u.matches('^[a-z0-9_]+$');
+    }
+
+    function isValidEmailKey(email) {
+      return email is string && email.size() >= 5 && email.size() <= 128 && email.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
+    }
+
+    function isRootAdmin() {
+      return isSignedIn() &&
+             request.auth.token.email_verified == true &&
+             request.auth.token.email.lower() == 'mathayoisaka42@gmail.com';
+    }
+
+    function isAuthorizedAdmin() {
+      return isSignedIn() &&
+             request.auth.token.email_verified == true &&
+             (
+               request.auth.token.email.lower() == 'mathayoisaka42@gmail.com' ||
+               (
+                 exists(/databases/$(database)/documents/authorized_admins/$(request.auth.token.email.lower())) &&
+                 get(/databases/$(database)/documents/authorized_admins/$(request.auth.token.email.lower())).data.active == true
+               )
+             );
+    }
+
+    function isSpaceAdmin(spaceId) {
+      return isAuthorizedAdmin() && request.auth.uid == spaceId;
+    }
+
+    function isSpaceActive(spaceId) {
+      return exists(/databases/$(database)/documents/spaces/$(spaceId)) &&
+             get(/databases/$(database)/documents/spaces/$(spaceId)).data.active == true;
+    }
+
+    function hasActiveSessionDoc(spaceId) {
+      return exists(/databases/$(database)/documents/spaces/$(spaceId)/active_sessions/$(request.auth.uid));
+    }
+
+    function isActiveSpaceMember(spaceId) {
+      return isSignedIn() &&
+             isSpaceActive(spaceId) &&
+             hasActiveSessionDoc(spaceId) &&
+             get(/databases/$(database)/documents/spaces/$(spaceId)/active_sessions/$(request.auth.uid)).data.status == 'ACTIVE' &&
+             exists(/databases/$(database)/documents/spaces/$(spaceId)/members/$(get(/databases/$(database)/documents/spaces/$(spaceId)/active_sessions/$(request.auth.uid)).data.regKey)) &&
+             get(/databases/$(database)/documents/spaces/$(spaceId)/members/$(get(/databases/$(database)/documents/spaces/$(spaceId)/active_sessions/$(request.auth.uid)).data.regKey)).data.status == 'ACTIVE';
+    }
+
+    // 3. Entity Validation Helpers
+    function isValidAuthorizedAdmin(data) {
+      return data.email is string && data.email.size() >= 5 && data.email.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+             data.grantedByUid is string && data.grantedByUid.size() >= 1 && data.grantedByUid.size() <= 128 &&
+             data.active is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAdminProfile(data) {
+      return data.uid is string && data.uid == request.auth.uid &&
+             data.email is string && data.email.size() >= 5 && data.email.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+             data.spaceId is string && data.spaceId == request.auth.uid &&
+             isValidUsername(data.spaceUsername) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSpaceUsername(data) {
+      return isValidUsername(data.username) &&
+             data.spaceId is string && data.spaceId == request.auth.uid &&
+             data.adminUid is string && data.adminUid == request.auth.uid &&
+             data.spaceName is string && data.spaceName.size() >= 2 && data.spaceName.size() <= 100 &&
+             data.active is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSpace(data) {
+      return data.adminUid is string && data.adminUid == request.auth.uid &&
+             isValidUsername(data.username) &&
+             data.spaceName is string && data.spaceName.size() >= 2 && data.spaceName.size() <= 100 &&
+             data.description is string && data.description.size() <= 500 &&
+             data.active is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidMember(data, spaceId) {
+      return data.spaceId is string && data.spaceId == spaceId &&
+             data.regNumber is string && data.regNumber.size() >= 2 && data.regNumber.size() <= 40 &&
+             data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120 &&
+             data.username is string && data.username.size() <= 40 &&
+             data.status in ['PENDING', 'ACTIVE', 'SUSPENDED'] &&
+             data.passwordSalt is string && data.passwordSalt.size() >= 8 && data.passwordSalt.size() <= 128 &&
+             data.passwordHash is string && data.passwordHash.size() >= 16 && data.passwordHash.size() <= 256 &&
+             data.boundUid is string && data.boundUid.size() <= 128 &&
+             (!('lastLoginAt' in data) || (data.lastLoginAt is timestamp && data.lastLoginAt <= request.time)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidActiveSession(data, spaceId, authUid) {
+      return data.spaceId is string && data.spaceId == spaceId &&
+             isValidId(data.regKey) &&
+             data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 120 &&
+             data.status in ['ACTIVE', 'SUSPENDED'] &&
+             data.authUid is string && data.authUid == authUid &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSharedContent(data, spaceId) {
+      return data.spaceId is string && data.spaceId == spaceId &&
+             data.sectionType in ['INFO', 'NOTES', 'ASSIGNMENT', 'PAPERS', 'BOOKS'] &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 180 &&
+             data.description is string && data.description.size() <= 4000 &&
+             data.category is string && data.category.size() <= 80 &&
+             data.folderName is string && data.folderName.size() <= 80 &&
+             (!('subject' in data) || (data.subject is string && data.subject.size() <= 100)) &&
+             (!('academicYear' in data) || (data.academicYear is string && data.academicYear.size() <= 30)) &&
+             (!('authorName' in data) || (data.authorName is string && data.authorName.size() <= 120)) &&
+             (!('deadlineText' in data) || (data.deadlineText is string && data.deadlineText.size() <= 60)) &&
+             (!('publishedDateText' in data) || (data.publishedDateText is string && data.publishedDateText.size() <= 60)) &&
+             data.published is bool &&
+             data.approved is bool &&
+             (!('attachmentId' in data) || (data.attachmentId is string && data.attachmentId.size() <= 128)) &&
+             (!('attachmentName' in data) || (data.attachmentName is string && data.attachmentName.size() <= 180)) &&
+             (!('attachmentMime' in data) || (data.attachmentMime is string && data.attachmentMime.size() <= 100)) &&
+             (!('attachmentSizeBytes' in data) || (data.attachmentSizeBytes is int && data.attachmentSizeBytes >= 0 && data.attachmentSizeBytes <= 1048576)) &&
+             data.createdByUid is string && data.createdByUid == spaceId &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAttachment(data, spaceId) {
+      return data.spaceId is string && data.spaceId == spaceId &&
+             isValidId(data.contentId) &&
+             data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 180 &&
+             data.mimeType is string && data.mimeType.size() >= 3 && data.mimeType.size() <= 100 &&
+             data.sizeBytes is int && data.sizeBytes >= 0 && data.sizeBytes <= 750000 &&
+             data.sha256 is string && data.sha256.size() == 64 &&
+             data.payloadBase64 is string && data.payloadBase64.size() <= 960000 &&
+             data.createdByUid is string && data.createdByUid == spaceId &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidNotification(data, spaceId) {
+      return data.spaceId is string && data.spaceId == spaceId &&
+             data.sectionType in ['INFO', 'NOTES', 'ASSIGNMENT', 'PAPERS', 'BOOKS'] &&
+             isValidId(data.contentId) &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 180 &&
+             data.message is string && data.message.size() >= 1 && data.message.size() <= 300 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidAuditLog(data, spaceId) {
+      return data.spaceId is string && data.spaceId == spaceId &&
+             data.actorUid is string && data.actorUid == spaceId &&
+             data.action is string && data.action.size() >= 2 && data.action.size() <= 60 &&
+             data.targetType is string && data.targetType.size() >= 2 && data.targetType.size() <= 60 &&
+             data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128 &&
+             data.summary is string && data.summary.size() >= 2 && data.summary.size() <= 400 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidVaultMeta(data, ownerUid) {
+      return data.ownerUid is string && data.ownerUid == ownerUid &&
+             data.saltBase64 is string && data.saltBase64.size() >= 12 && data.saltBase64.size() <= 128 &&
+             data.keyCheckCiphertext is string && data.keyCheckCiphertext.size() >= 16 && data.keyCheckCiphertext.size() <= 512 &&
+             data.keyCheckIv is string && data.keyCheckIv.size() >= 12 && data.keyCheckIv.size() <= 64 &&
+             data.recoverySaltBase64 is string && data.recoverySaltBase64.size() >= 12 && data.recoverySaltBase64.size() <= 128 &&
+             data.recoveryWrappedKey is string && data.recoveryWrappedKey.size() >= 16 && data.recoveryWrappedKey.size() <= 512 &&
+             data.recoveryWrapIv is string && data.recoveryWrapIv.size() >= 12 && data.recoveryWrapIv.size() <= 64 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPrivateFolder(data, ownerUid) {
+      return data.ownerUid is string && data.ownerUid == ownerUid &&
+             data.encryptedName is string && data.encryptedName.size() >= 4 && data.encryptedName.size() <= 512 &&
+             data.iv is string && data.iv.size() >= 12 && data.iv.size() <= 64 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPrivateNote(data, ownerUid) {
+      return data.ownerUid is string && data.ownerUid == ownerUid &&
+             data.folderId is string && data.folderId.size() <= 128 &&
+             data.encryptedTitle is string && data.encryptedTitle.size() >= 4 && data.encryptedTitle.size() <= 2048 &&
+             data.titleIv is string && data.titleIv.size() >= 12 && data.titleIv.size() <= 64 &&
+             data.encryptedBody is string && data.encryptedBody.size() >= 4 && data.encryptedBody.size() <= 200000 &&
+             data.bodyIv is string && data.bodyIv.size() >= 12 && data.bodyIv.size() <= 64 &&
+             data.pinned is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPrivateFile(data, ownerUid) {
+      return data.ownerUid is string && data.ownerUid == ownerUid &&
+             data.folderId is string && data.folderId.size() <= 128 &&
+             data.encryptedFileName is string && data.encryptedFileName.size() >= 4 && data.encryptedFileName.size() <= 1024 &&
+             data.nameIv is string && data.nameIv.size() >= 12 && data.nameIv.size() <= 64 &&
+             data.mimeType is string && data.mimeType.size() >= 3 && data.mimeType.size() <= 100 &&
+             data.sizeBytes is int && data.sizeBytes >= 0 && data.sizeBytes <= 700000 &&
+             data.encryptedPayloadBase64 is string && data.encryptedPayloadBase64.size() <= 950000 &&
+             data.payloadIv is string && data.payloadIv.size() >= 12 && data.payloadIv.size() <= 64 &&
+             data.pinned is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidMemberPref(data, ownerUid) {
+      return data.ownerUid is string && data.ownerUid == ownerUid &&
+             isValidId(data.spaceId) &&
+             isValidId(data.refId) &&
+             (!('title' in data) || (data.title is string && data.title.size() <= 180)) &&
+             (!('sectionType' in data) || (data.sectionType is string && data.sectionType.size() <= 30)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    // 4. Collection Rules
+
+    // Authorized Admin Allowlist
+    match /authorized_admins/{email} {
+      allow get: if isValidEmailKey(email) && isSignedIn() && request.auth.token.email_verified == true && request.auth.token.email.lower() == email;
+      allow list: if isRootAdmin();
+      allow create: if isRootAdmin() && isValidEmailKey(email) &&
+                       incoming().keys().hasAll(['email', 'displayName', 'grantedByUid', 'active', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['email', 'displayName', 'grantedByUid', 'active', 'createdAt', 'updatedAt']) &&
+                       incoming().email.lower() == email &&
+                       incoming().grantedByUid == request.auth.uid &&
+                       isValidAuthorizedAdmin(incoming());
+      allow update: if isRootAdmin() && isValidEmailKey(email) &&
+                       incoming().email == existing().email &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidAuthorizedAdmin(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'active', 'updatedAt']);
+      allow delete: if isRootAdmin() && isValidEmailKey(email);
+    }
+
+    // Admin Profiles
+    match /admin_profiles/{adminUid} {
+      allow get: if isValidId(adminUid) && isAuthorizedAdmin() && request.auth.uid == adminUid;
+      allow list: if false;
+      allow create: if isValidId(adminUid) && isAuthorizedAdmin() && request.auth.uid == adminUid &&
+                       incoming().keys().hasAll(['uid', 'email', 'displayName', 'spaceId', 'spaceUsername', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'email', 'displayName', 'spaceId', 'spaceUsername', 'createdAt', 'updatedAt']) &&
+                       isValidAdminProfile(incoming());
+      allow update: if isValidId(adminUid) && isAuthorizedAdmin() && request.auth.uid == adminUid &&
+                       incoming().uid == existing().uid &&
+                       incoming().spaceId == existing().spaceId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidAdminProfile(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'spaceUsername', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // Unique Space Usernames Directory
+    match /space_usernames/{username} {
+      allow get: if isValidUsername(username) && isSignedIn();
+      allow list: if false;
+      allow create: if isValidUsername(username) && isAuthorizedAdmin() &&
+                       incoming().username == username &&
+                       incoming().keys().hasAll(['username', 'spaceId', 'spaceName', 'adminUid', 'active', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['username', 'spaceId', 'spaceName', 'adminUid', 'active', 'createdAt', 'updatedAt']) &&
+                       isValidSpaceUsername(incoming());
+      allow update: if isValidUsername(username) && isAuthorizedAdmin() &&
+                       existing().adminUid == request.auth.uid &&
+                       incoming().username == existing().username &&
+                       incoming().spaceId == existing().spaceId &&
+                       incoming().adminUid == existing().adminUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidSpaceUsername(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['spaceName', 'active', 'updatedAt']);
+      allow delete: if isValidUsername(username) && isAuthorizedAdmin() && existing().adminUid == request.auth.uid;
+    }
+
+    // UNI-LINK Spaces
+    match /spaces/{spaceId} {
+      allow get: if isValidId(spaceId) && (isSpaceAdmin(spaceId) || isActiveSpaceMember(spaceId));
+      allow list: if false;
+      allow create: if isValidId(spaceId) && isAuthorizedAdmin() && request.auth.uid == spaceId &&
+                       incoming().keys().hasAll(['adminUid', 'username', 'spaceName', 'description', 'active', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['adminUid', 'username', 'spaceName', 'description', 'active', 'createdAt', 'updatedAt']) &&
+                       isValidSpace(incoming());
+      allow update: if isValidId(spaceId) && isSpaceAdmin(spaceId) &&
+                       incoming().adminUid == existing().adminUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidSpace(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['username', 'spaceName', 'description', 'active', 'updatedAt']);
+      allow delete: if false;
+
+      // Space Members
+      match /members/{regKey} {
+        allow get: if isValidId(spaceId) && isValidId(regKey) && (isSpaceAdmin(spaceId) || (isSignedIn() && isSpaceActive(spaceId)));
+        allow list: if isValidId(spaceId) && isSpaceAdmin(spaceId) && resource.data.spaceId == spaceId;
+        allow create: if isValidId(spaceId) && isValidId(regKey) && isSpaceAdmin(spaceId) &&
+                         incoming().keys().hasAll(['spaceId', 'regNumber', 'fullName', 'username', 'status', 'passwordSalt', 'passwordHash', 'boundUid', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['spaceId', 'regNumber', 'fullName', 'username', 'status', 'passwordSalt', 'passwordHash', 'boundUid', 'lastLoginAt', 'createdAt', 'updatedAt']) &&
+                         isValidMember(incoming(), spaceId);
+        allow update: if isValidId(spaceId) && isValidId(regKey) && isValidMember(incoming(), spaceId) &&
+                         incoming().spaceId == existing().spaceId &&
+                         incoming().regNumber == existing().regNumber &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           (isSpaceAdmin(spaceId) && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'username', 'status', 'passwordSalt', 'passwordHash', 'boundUid', 'updatedAt'])) ||
+                           (isSignedIn() && isSpaceActive(spaceId) && existing().status == 'ACTIVE' && incoming().boundUid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['boundUid', 'lastLoginAt', 'updatedAt']))
+                         );
+        allow delete: if isValidId(spaceId) && isValidId(regKey) && isSpaceAdmin(spaceId);
+      }
+
+      // Active Member Sessions
+      match /active_sessions/{authUid} {
+        allow get: if isValidId(spaceId) && isValidId(authUid) && (isSpaceAdmin(spaceId) || (isSignedIn() && request.auth.uid == authUid));
+        allow list: if isValidId(spaceId) && isSpaceAdmin(spaceId) && resource.data.spaceId == spaceId;
+        allow create: if isValidId(spaceId) && isValidId(authUid) && isSignedIn() && request.auth.uid == authUid &&
+                         isSpaceActive(spaceId) &&
+                         incoming().keys().hasAll(['spaceId', 'regKey', 'memberName', 'status', 'authUid', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['spaceId', 'regKey', 'memberName', 'status', 'authUid', 'createdAt', 'updatedAt']) &&
+                         isValidActiveSession(incoming(), spaceId, authUid) &&
+                         incoming().status == 'ACTIVE' &&
+                         exists(/databases/$(database)/documents/spaces/$(spaceId)/members/$(incoming().regKey)) &&
+                         get(/databases/$(database)/documents/spaces/$(spaceId)/members/$(incoming().regKey)).data.status == 'ACTIVE' &&
+                         get(/databases/$(database)/documents/spaces/$(spaceId)/members/$(incoming().regKey)).data.boundUid == request.auth.uid;
+        allow update: if isValidId(spaceId) && isValidId(authUid) && isValidActiveSession(incoming(), spaceId, authUid) &&
+                         incoming().spaceId == existing().spaceId &&
+                         incoming().authUid == existing().authUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           (isSpaceAdmin(spaceId) && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+                           (isSignedIn() && request.auth.uid == authUid && isSpaceActive(spaceId) &&
+                            exists(/databases/$(database)/documents/spaces/$(spaceId)/members/$(incoming().regKey)) &&
+                            get(/databases/$(database)/documents/spaces/$(spaceId)/members/$(incoming().regKey)).data.status == 'ACTIVE' &&
+                            get(/databases/$(database)/documents/spaces/$(spaceId)/members/$(incoming().regKey)).data.boundUid == request.auth.uid &&
+                            incoming().status == 'ACTIVE' &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['regKey', 'memberName', 'status', 'updatedAt']))
+                         );
+        allow delete: if isValidId(spaceId) && isValidId(authUid) && (isSpaceAdmin(spaceId) || (isSignedIn() && request.auth.uid == authUid));
+      }
+
+      // Shared Content (INFO, NOTES, ASSIGNMENT, PAPERS, BOOKS)
+      match /shared_content/{contentId} {
+        allow get: if isValidId(spaceId) && isValidId(contentId) && (
+          isSpaceAdmin(spaceId) ||
+          (isActiveSpaceMember(spaceId) && existing().published == true && existing().approved == true)
+        );
+        allow list: if isValidId(spaceId) && (
+          (isSpaceAdmin(spaceId) && resource.data.spaceId == spaceId) ||
+          (isActiveSpaceMember(spaceId) && resource.data.spaceId == spaceId && resource.data.published == true && resource.data.approved == true)
+        );
+        allow create: if isValidId(spaceId) && isValidId(contentId) && isSpaceAdmin(spaceId) &&
+                         incoming().keys().hasAll(['spaceId', 'sectionType', 'title', 'description', 'category', 'folderName', 'published', 'approved', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['spaceId', 'sectionType', 'title', 'description', 'category', 'folderName', 'subject', 'academicYear', 'authorName', 'deadlineText', 'publishedDateText', 'published', 'approved', 'attachmentId', 'attachmentName', 'attachmentMime', 'attachmentSizeBytes', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                         isValidSharedContent(incoming(), spaceId);
+        allow update: if isValidId(spaceId) && isValidId(contentId) && isSpaceAdmin(spaceId) &&
+                         incoming().spaceId == existing().spaceId &&
+                         incoming().createdByUid == existing().createdByUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidSharedContent(incoming(), spaceId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['sectionType', 'title', 'description', 'category', 'folderName', 'subject', 'academicYear', 'authorName', 'deadlineText', 'publishedDateText', 'published', 'approved', 'attachmentId', 'attachmentName', 'attachmentMime', 'attachmentSizeBytes', 'updatedAt']);
+        allow delete: if isValidId(spaceId) && isValidId(contentId) && isSpaceAdmin(spaceId);
+      }
+
+      // Shared Content File Attachments
+      match /attachments/{attachmentId} {
+        allow get: if isValidId(spaceId) && isValidId(attachmentId) && (
+          isSpaceAdmin(spaceId) ||
+          (isActiveSpaceMember(spaceId) &&
+           exists(/databases/$(database)/documents/spaces/$(spaceId)/shared_content/$(existing().contentId)) &&
+           get(/databases/$(database)/documents/spaces/$(spaceId)/shared_content/$(existing().contentId)).data.published == true &&
+           get(/databases/$(database)/documents/spaces/$(spaceId)/shared_content/$(existing().contentId)).data.approved == true)
+        );
+        allow list: if isValidId(spaceId) && isSpaceAdmin(spaceId) && resource.data.spaceId == spaceId;
+        allow create: if isValidId(spaceId) && isValidId(attachmentId) && isSpaceAdmin(spaceId) &&
+                         incoming().keys().hasAll(['spaceId', 'contentId', 'fileName', 'mimeType', 'sizeBytes', 'sha256', 'payloadBase64', 'createdByUid', 'createdAt']) &&
+                         incoming().keys().hasOnly(['spaceId', 'contentId', 'fileName', 'mimeType', 'sizeBytes', 'sha256', 'payloadBase64', 'createdByUid', 'createdAt']) &&
+                         isValidAttachment(incoming(), spaceId);
+        allow update: if false;
+        allow delete: if isValidId(spaceId) && isValidId(attachmentId) && isSpaceAdmin(spaceId);
+      }
+
+      // Space Notifications
+      match /notifications/{notificationId} {
+        allow get: if isValidId(spaceId) && isValidId(notificationId) && (isSpaceAdmin(spaceId) || isActiveSpaceMember(spaceId));
+        allow list: if isValidId(spaceId) && ((isSpaceAdmin(spaceId) && resource.data.spaceId == spaceId) || (isActiveSpaceMember(spaceId) && resource.data.spaceId == spaceId));
+        allow create: if isValidId(spaceId) && isValidId(notificationId) && isSpaceAdmin(spaceId) &&
+                         incoming().keys().hasAll(['spaceId', 'sectionType', 'contentId', 'title', 'message', 'createdAt']) &&
+                         incoming().keys().hasOnly(['spaceId', 'sectionType', 'contentId', 'title', 'message', 'createdAt']) &&
+                         isValidNotification(incoming(), spaceId);
+        allow update: if false;
+        allow delete: if isValidId(spaceId) && isValidId(notificationId) && isSpaceAdmin(spaceId);
+      }
+
+      // Immutable Admin Audit Logs
+      match /audit_logs/{logId} {
+        allow get: if isValidId(spaceId) && isValidId(logId) && isSpaceAdmin(spaceId);
+        allow list: if isValidId(spaceId) && isSpaceAdmin(spaceId) && resource.data.spaceId == spaceId;
+        allow create: if isValidId(spaceId) && isValidId(logId) && isSpaceAdmin(spaceId) &&
+                         incoming().keys().hasAll(['spaceId', 'actorUid', 'action', 'targetType', 'targetId', 'summary', 'createdAt']) &&
+                         incoming().keys().hasOnly(['spaceId', 'actorUid', 'action', 'targetType', 'targetId', 'summary', 'createdAt']) &&
+                         isValidAuditLog(incoming(), spaceId);
+        allow update, delete: if false;
+      }
+    }
+
+    // 5. PRIVATE WORKSPACE — STRICT OWNER-ONLY ISOLATION (NO ADMIN ACCESS OR OVERRIDE)
+    match /private_workspaces/{ownerUid} {
+      allow read, write: if false;
+
+      match /vault_meta/{docId} {
+        allow get: if isValidId(ownerUid) && isValidId(docId) && isSignedIn() && request.auth.uid == ownerUid;
+        allow list: if false;
+        allow create: if isValidId(ownerUid) && isValidId(docId) && isSignedIn() && request.auth.uid == ownerUid &&
+                         incoming().keys().hasAll(['ownerUid', 'saltBase64', 'keyCheckCiphertext', 'keyCheckIv', 'recoverySaltBase64', 'recoveryWrappedKey', 'recoveryWrapIv', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['ownerUid', 'saltBase64', 'keyCheckCiphertext', 'keyCheckIv', 'recoverySaltBase64', 'recoveryWrappedKey', 'recoveryWrapIv', 'createdAt', 'updatedAt']) &&
+                         isValidVaultMeta(incoming(), ownerUid);
+        allow update: if isValidId(ownerUid) && isValidId(docId) && isSignedIn() && request.auth.uid == ownerUid &&
+                         incoming().ownerUid == existing().ownerUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidVaultMeta(incoming(), ownerUid) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['saltBase64', 'keyCheckCiphertext', 'keyCheckIv', 'recoverySaltBase64', 'recoveryWrappedKey', 'recoveryWrapIv', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      match /private_folders/{folderId} {
+        allow get: if isValidId(ownerUid) && isValidId(folderId) && isSignedIn() && request.auth.uid == ownerUid;
+        allow list: if isValidId(ownerUid) && isSignedIn() && request.auth.uid == ownerUid;
+        allow create: if isValidId(ownerUid) && isValidId(folderId) && isSignedIn() && request.auth.uid == ownerUid &&
+                         incoming().keys().hasAll(['ownerUid', 'encryptedName', 'iv', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['ownerUid', 'encryptedName', 'iv', 'createdAt', 'updatedAt']) &&
+                         isValidPrivateFolder(incoming(), ownerUid);
+        allow update: if isValidId(ownerUid) && isValidId(folderId) && isSignedIn() && request.auth.uid == ownerUid &&
+                         incoming().ownerUid == existing().ownerUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidPrivateFolder(incoming(), ownerUid) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['encryptedName', 'iv', 'updatedAt']);
+        allow delete: if isValidId(ownerUid) && isValidId(folderId) && isSignedIn() && request.auth.uid == ownerUid;
+      }
+
+      match /private_notes/{noteId} {
+        allow get: if isValidId(ownerUid) && isValidId(noteId) && isSignedIn() && request.auth.uid == ownerUid;
+        allow list: if isValidId(ownerUid) && isSignedIn() && request.auth.uid == ownerUid;
+        allow create: if isValidId(ownerUid) && isValidId(noteId) && isSignedIn() && request.auth.uid == ownerUid &&
+                         incoming().keys().hasAll(['ownerUid', 'folderId', 'encryptedTitle', 'titleIv', 'encryptedBody', 'bodyIv', 'pinned', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['ownerUid', 'folderId', 'encryptedTitle', 'titleIv', 'encryptedBody', 'bodyIv', 'pinned', 'createdAt', 'updatedAt']) &&
+                         isValidPrivateNote(incoming(), ownerUid);
+        allow update: if isValidId(ownerUid) && isValidId(noteId) && isSignedIn() && request.auth.uid == ownerUid &&
+                         incoming().ownerUid == existing().ownerUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidPrivateNote(incoming(), ownerUid) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['folderId', 'encryptedTitle', 'titleIv', 'encryptedBody', 'bodyIv', 'pinned', 'updatedAt']);
+        allow delete: if isValidId(ownerUid) && isValidId(noteId) && isSignedIn() && request.auth.uid == ownerUid;
+      }
+
+      match /private_files/{fileId} {
+        allow get: if isValidId(ownerUid) && isValidId(fileId) && isSignedIn() && request.auth.uid == ownerUid;
+        allow list: if isValidId(ownerUid) && isSignedIn() && request.auth.uid == ownerUid;
+        allow create: if isValidId(ownerUid) && isValidId(fileId) && isSignedIn() && request.auth.uid == ownerUid &&
+                         incoming().keys().hasAll(['ownerUid', 'folderId', 'encryptedFileName', 'nameIv', 'mimeType', 'sizeBytes', 'encryptedPayloadBase64', 'payloadIv', 'pinned', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['ownerUid', 'folderId', 'encryptedFileName', 'nameIv', 'mimeType', 'sizeBytes', 'encryptedPayloadBase64', 'payloadIv', 'pinned', 'createdAt', 'updatedAt']) &&
+                         isValidPrivateFile(incoming(), ownerUid);
+        allow update: if isValidId(ownerUid) && isValidId(fileId) && isSignedIn() && request.auth.uid == ownerUid &&
+                         incoming().ownerUid == existing().ownerUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidPrivateFile(incoming(), ownerUid) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['folderId', 'encryptedFileName', 'nameIv', 'pinned', 'updatedAt']);
+        allow delete: if isValidId(ownerUid) && isValidId(fileId) && isSignedIn() && request.auth.uid == ownerUid;
+      }
+
+      match /saved_items/{itemId} {
+        allow get, list: if isValidId(ownerUid) && isSignedIn() && request.auth.uid == ownerUid;
+        allow create: if isValidId(ownerUid) && isValidId(itemId) && isSignedIn() && request.auth.uid == ownerUid &&
+                         incoming().keys().hasAll(['ownerUid', 'spaceId', 'refId', 'createdAt']) &&
+                         incoming().keys().hasOnly(['ownerUid', 'spaceId', 'refId', 'title', 'sectionType', 'createdAt']) &&
+                         isValidMemberPref(incoming(), ownerUid);
+        allow update: if false;
+        allow delete: if isValidId(ownerUid) && isValidId(itemId) && isSignedIn() && request.auth.uid == ownerUid;
+      }
+
+      match /recent_items/{itemId} {
+        allow get, list: if isValidId(ownerUid) && isSignedIn() && request.auth.uid == ownerUid;
+        allow create: if isValidId(ownerUid) && isValidId(itemId) && isSignedIn() && request.auth.uid == ownerUid &&
+                         incoming().keys().hasAll(['ownerUid', 'spaceId', 'refId', 'createdAt']) &&
+                         incoming().keys().hasOnly(['ownerUid', 'spaceId', 'refId', 'title', 'sectionType', 'createdAt']) &&
+                         isValidMemberPref(incoming(), ownerUid);
+        allow update: if isValidId(ownerUid) && isValidId(itemId) && isSignedIn() && request.auth.uid == ownerUid &&
+                         isValidMemberPref(incoming(), ownerUid) &&
+                         incoming().ownerUid == existing().ownerUid &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'sectionType', 'createdAt']);
+        allow delete: if isValidId(ownerUid) && isValidId(itemId) && isSignedIn() && request.auth.uid == ownerUid;
+      }
+
+      match /read_notifications/{notifId} {
+        allow get, list: if isValidId(ownerUid) && isSignedIn() && request.auth.uid == ownerUid;
+        allow create: if isValidId(ownerUid) && isValidId(notifId) && isSignedIn() && request.auth.uid == ownerUid &&
+                         incoming().keys().hasAll(['ownerUid', 'spaceId', 'refId', 'createdAt']) &&
+                         incoming().keys().hasOnly(['ownerUid', 'spaceId', 'refId', 'title', 'sectionType', 'createdAt']) &&
+                         isValidMemberPref(incoming(), ownerUid);
+        allow update: if false;
+        allow delete: if isValidId(ownerUid) && isValidId(notifId) && isSignedIn() && request.auth.uid == ownerUid;
+      }
+    }
+  }
+}

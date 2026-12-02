@@ -1,0 +1,6 @@
+{
+  "name": "UNI-LINK",
+  "description": "Digital knowledge-sharing and private personal workspace platform with Admin spaces, Member shared libraries, and encrypted private workspaces.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
